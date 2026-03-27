@@ -1,0 +1,9 @@
+{
+  "input": "data/teacher_outputs.json",
+  "budget": 500,
+  "train_rows": 450,
+  "val_rows": 50,
+  "val_ratio": 0.1,
+  "shuffle": true,
+  "seed": 42
+}

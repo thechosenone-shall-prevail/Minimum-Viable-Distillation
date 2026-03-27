@@ -1,0 +1,56 @@
+[
+  {
+    "variant": "baseline",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.16103417606404605,
+    "avg_token_f1": 0.28271692585256514,
+    "avg_latency_sec": 7.656821391998383,
+    "avg_prediction_chars": 705.04,
+    "avg_reference_chars": 1362.8
+  },
+  {
+    "variant": "budget100",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.15689716704302253,
+    "avg_token_f1": 0.28281978615444986,
+    "avg_latency_sec": 13.780173151000344,
+    "avg_prediction_chars": 632.08,
+    "avg_reference_chars": 1362.8
+  },
+  {
+    "variant": "budget500",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.16976841826582434,
+    "avg_token_f1": 0.3061405680994857,
+    "avg_latency_sec": 13.189849342002127,
+    "avg_prediction_chars": 632.91,
+    "avg_reference_chars": 1362.8
+  },
+  {
+    "variant": "budget1000",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.17596040983291217,
+    "avg_token_f1": 0.3035183136247744,
+    "avg_latency_sec": 12.73266531199828,
+    "avg_prediction_chars": 632.22,
+    "avg_reference_chars": 1362.8
+  },
+  {
+    "variant": "budget2500",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.1922561847904693,
+    "avg_token_f1": 0.32759538781616987,
+    "avg_latency_sec": 12.783316725000622,
+    "avg_prediction_chars": 639.87,
+    "avg_reference_chars": 1362.8
+  },
+  {
+    "variant": "budget5000",
+    "samples": 100,
+    "avg_rouge_l_f1": 0.19239637427258408,
+    "avg_token_f1": 0.3319247309998435,
+    "avg_latency_sec": 13.105707316997577,
+    "avg_prediction_chars": 640.81,
+    "avg_reference_chars": 1362.8
+  }
+]
