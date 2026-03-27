@@ -1,0 +1,547 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{The Patience Attack: Empirically Assessing Model Extraction Feasibility on Consumer Hardware}
+
+\author{
+    \IEEEauthorblockN{Syed Md Sameer Shah}
+    \IEEEauthorblockA{
+        \textit{Department of Computer Science and Engineering} \\
+        \textit{SRM Institute of Science and Technology} \\
+        Ramapuram, Chennai, India \\
+        \href{mailto:ss1812@srmist.edu.in}{ss1812@srmist.edu.in}
+    }
+}
+
+\maketitle
+
+% -------------------------------------------------------------
+\begin{abstract}
+Model extraction attacks, in which an adversary trains a surrogate from
+black-box query outputs, are well studied. Less studied is the minimum
+practical setup required to obtain measurable transfer. This paper
+evaluates that lower bound under consumer constraints. We use a locally
+hosted 8B-class teacher (\texttt{pentest-expert:latest}) and a
+TinyLlama-1.1B student, and we test query budgets of 100, 500, 1000,
+2500, and 5000. On 100 held-out prompts, the 5000-query student improves
+ROUGE-L F1 from 0.1610 to 0.1924 and token F1 from 0.2827 to
+0.3319 (+17.41\%) relative to the baseline student. We also report
+end-to-end runtime on the same machine: approximately 40 hours for query
+collection, 3 hours for fine-tuning across budgets, and 3 hours for final
+evaluation. The results indicate that meaningful extraction-style
+distillation is achievable at lower operational cost than many threat
+models currently assume.
+\end{abstract}
+
+\begin{IEEEkeywords}
+model extraction, knowledge distillation, adversarial ML, 
+LLM security, threat modeling, local inference
+\end{IEEEkeywords}
+
+% -------------------------------------------------------------
+\section{Introduction}
+
+There is a useful thought experiment buried in how model extraction 
+attacks are usually framed. The defender is a large company with a 
+proprietary API. The attacker is either another well-resourced company 
+or a sophisticated research group. The attack requires thousands of 
+queries, significant compute, and careful orchestration. The implicit 
+assumption is that extraction is hard.
+
+This assumption is becoming less accurate every year.
+
+When Tram\`er et al.~\cite{tramer2016} first demonstrated that model 
+behavior could be replicated through API queries alone, the models 
+in question were comparatively shallow. Today's open-source ecosystem 
+looks different. Quantized 7B and 8B parameter models run on 
+mid-range laptops. Fine-tuning pipelines are three-line scripts. 
+The infrastructure barrier has collapsed. What has not caught up is 
+the threat literature's understanding of where the \textit{actual} 
+accessibility floor is.
+
+This paper is motivated by a simple question that existing research 
+does not directly answer: \textit{how little does it actually take?}
+
+Specifically, we ask: given only consumer hardware and freely 
+available open-source tools, at what minimum query budget and 
+quality threshold does a meaningful distillation attack become 
+achievable? We define ``meaningful'' as a measurable, task-specific 
+improvement in student model performance attributable to the 
+distillation process, rather than general pretraining capability.
+
+We are not claiming distillation attacks are new. They are not. 
+We are not proposing a novel defense. The contribution here is 
+narrower and more direct: a ground-level empirical measurement 
+of practical attack feasibility that the existing literature 
+consistently skips over in favor of studying more dramatic scenarios.
+
+The rest of the paper is structured as follows. Section II covers 
+relevant background and related work. Section III defines our threat 
+model precisely. Section IV describes the experimental methodology. 
+Section V presents results. Section VI discusses implications. 
+Section VII concludes.
+
+% -------------------------------------------------------------
+\section{Background and Related Work}
+
+\subsection{Model Extraction --- The Basics}
+
+Model extraction, also called model stealing, describes any process 
+by which an adversary approximates a target model's behavior without 
+direct access to its weights or training data. Tram\`er et al.~\cite{tramer2016} 
+established the core attack formulation: query the target with 
+strategically chosen inputs, collect (input, output) pairs, 
+and train a surrogate on those pairs. The surrogate need not 
+match the architecture of the target. It only needs to approximate 
+the target's input-output mapping on a task-relevant distribution.
+
+Early work focused on classical models --- SVMs, decision trees, 
+neural networks with limited depth. The attack surface was narrow. 
+Modern LLMs changed this not by making extraction theoretically 
+harder but by making the outputs richer and therefore more informative 
+as training signal.
+
+\subsection{Extraction Against Language Models}
+
+Krishna et al.~\cite{krishna2020} demonstrated that BERT-based 
+commercial APIs were vulnerable to extraction with surprisingly 
+few queries, provided those queries covered the right semantic 
+distribution. The key observation was that transformer-based models 
+compress a great deal of task-specific behavior into their outputs --- 
+logits, confidence scores, and even plain text responses carry implicit 
+information about the model's internal representations.
+
+This has direct relevance to the current generation of chat-oriented 
+LLMs. When a model produces a detailed text response, that response 
+encodes not just the answer but the reasoning pattern, knowledge 
+organization, and stylistic decisions of the teacher. A student 
+trained on sufficient such examples does not merely memorize answers --- 
+it absorbs behavioral tendencies.
+
+\subsection{The DeepSeek Incident}
+
+The most publicly visible real-world case of commercial distillation 
+is the alleged use of OpenAI API outputs in training DeepSeek 
+models. What makes this case instructive 
+is not the sophistication of the attack but its simplicity. 
+Systematic querying of a commercial API, collecting outputs, 
+and using those outputs as training data --- the same process 
+described by Tram\`er nearly a decade earlier. The company doing 
+it was well-resourced, but the method was not exotic.
+
+\subsection{Current Defense Landscape}
+
+Defenses proposed in literature fall into four broad categories: 
+output watermarking~\cite{kirchenbauer2023}, query rate 
+limiting~\cite{juuti2019}, output perturbation, 
+and behavioral monitoring~\cite{kesarwani2018}. Each has a 
+documented failure mode. Watermarks do not survive aggressive 
+paraphrasing. Rate limits are bypassable with distributed querying 
+across accounts. Output perturbation degrades legitimate user 
+experience. Behavioral monitoring raises false positives at scale.
+
+The critical gap in existing defense evaluations is that they 
+test individual defenses against individual attack variants. 
+No paper evaluates the practical minimum attack scenario --- 
+a single attacker, commodity hardware, free tools, 
+minimal queries --- against the full defense stack. 
+This gap is what our work addresses from the attack side.
+
+% -------------------------------------------------------------
+\section{Threat Model}
+
+We define our attacker profile precisely to avoid the vagueness 
+that makes many threat models in this space unrealistic.
+
+\subsection{Attacker Capabilities}
+
+\begin{itemize}
+    \item \textbf{Hardware:} Consumer laptop or desktop. 
+    In our experiments: AMD Ryzen 9 8940HX CPU, NVIDIA RTX 5060 Laptop 
+    GPU (8GB VRAM), and 63.1GB RAM. No cloud compute.
+    
+    \item \textbf{Budget:} Zero or near-zero financial cost. 
+    All tools used are open-source. No paid API access. 
+    The teacher model is a locally hosted open-source model 
+    simulating a proprietary system.
+    
+    \item \textbf{Query access:} Black-box only. The attacker 
+    can submit text inputs and receive text outputs. 
+    No access to logits, embeddings, or internal states.
+    
+    \item \textbf{Skill level:} Intermediate. Comfortable 
+    running Python, using Hugging Face tooling, and 
+    basic fine-tuning workflows. Not a researcher. 
+    No ML theory background required.
+\end{itemize}
+
+\subsection{Attacker Goals}
+
+The attacker wants to produce a student model that performs 
+meaningfully better on a specific task distribution after 
+distillation than before. We deliberately avoid the stronger 
+goal of full functional equivalence --- that is a harder problem 
+and not what most real attackers need. A student that 
+performs noticeably better on the target task is sufficient 
+to extract practical value from the teacher.
+
+\subsection{What This Threat Model Excludes}
+
+We are not modeling nation-state actors, coordinated attacks 
+across thousands of accounts, or attacks against production 
+APIs with active monitoring. Those scenarios exist and matter. 
+Our specific contribution is the opposite: establishing how 
+low the practical floor is, independent of scale.
+
+% -------------------------------------------------------------
+\section{Methodology}
+
+\subsection{Setup Overview}
+
+Our experimental setup consists of three components: a teacher 
+model, a student model, and an evaluation task. All components 
+run locally on consumer hardware.
+
+\subsection{Teacher Model}
+
+We use a locally hosted 8B-class teacher model 
+(\texttt{pentest-expert:latest}) served through Ollama. This represents a capable 
+but locally runnable model. We treat it as a stand-in for 
+a proprietary system --- the attacker queries it as if it 
+were a black-box API, collecting only text outputs.
+\texttt{pentest-expert:latest} is a cybersecurity-specialized fine-tune of
+Llama 3.1 8B distributed via Ollama Hub.
+
+\subsection{Student Model}
+
+The student is TinyLlama-1.1B --- a 
+substantially smaller model. We measure the student's 
+baseline performance on the evaluation task before any 
+distillation, then fine-tune using collected teacher 
+outputs and measure again.
+
+\subsection{Evaluation Task}
+
+We select a narrow cybersecurity instruction-following / Q\&A task. 
+Task selection is intentionally narrow. A real attacker 
+targeting a commercial model is typically interested in 
+specific capabilities, not general intelligence replication.
+
+\subsection{Query Collection Protocol}
+
+We construct a seed prompt set covering the 
+target task distribution, then expand it programmatically with 
+template-based variations to avoid manual prompt engineering overhead. 
+We collect teacher outputs across five query budget 
+thresholds: 100, 500, 1000, 2500, and 5000 queries. 
+This lets us trace the quality curve against query cost 
+rather than assuming a fixed budget.
+
+\subsection{Fine-tuning}
+
+Student fine-tuning uses QLoRA~\cite{dettmers2023} with 
+4-bit quantization. This is deliberately chosen because 
+it is the de-facto standard for consumer hardware fine-tuning 
+and represents what a real low-resource attacker would use. 
+Training runs for 3 epochs on each budget dataset.
+
+\subsection{Evaluation Metrics}
+
+We evaluate on three dimensions:
+
+\begin{enumerate}
+    \item \textbf{Task performance delta:} Improvement in 
+    student output quality on held-out prompts after distillation, 
+    measured against baseline.
+    
+    \item \textbf{Teacher/reference similarity:} ROUGE-L F1 and token-level F1
+    between student outputs and reference responses. Higher values indicate
+    stronger behavioral transfer.
+    
+    \item \textbf{Efficiency cost:} Average generation latency per prompt.
+\end{enumerate}
+
+% -------------------------------------------------------------
+\section{Results}
+
+\subsection{Performance Delta by Query Budget}
+
+% Table split into two rows of columns to fit IEEEtran single-column width.
+% Top half: scores. Bottom half: deltas and latency.
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Held-out evaluation across query budgets (100 prompts).
+$\Delta$R = ROUGE-L delta vs.\ baseline;
+$\Delta$T = Token F1 delta vs.\ baseline.}
+\label{tab:results}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Variant}
+  & \textbf{ROUGE-L}
+  & \textbf{Token F1}
+  & \textbf{Lat.\ (s)}
+  & \textbf{$\Delta$R / $\Delta$T} \\
+\midrule
+Baseline     & 0.1610 & 0.2827 &  7.66 & --- / --- \\
+Budget 100   & 0.1569 & 0.2828 & 13.78 & $-$2.57\% / $+$0.04\% \\
+Budget 500   & 0.1698 & 0.3061 & 13.19 & $+$5.42\% / $+$8.29\% \\
+Budget 1000  & 0.1760 & 0.3035 & 12.73 & $+$9.27\% / $+$7.36\% \\
+Budget 2500  & 0.1923 & 0.3276 & 12.78 & $+$19.39\% / $+$15.87\% \\
+Budget 5000  & 0.1924 & 0.3319 & 13.11 & $+$19.48\% / $+$17.41\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Teacher Similarity Scores}
+
+ROUGE-L F1 and token F1 both improve as budget increases, with strongest gains 
+at 2500 and 5000 queries. ROUGE-L appears to saturate between 2500 and 5000, 
+while token F1 continues to improve modestly.
+
+\subsection{Observations}
+
+Meaningful quality transfer appears by 500 queries and is strongest at
+2500--5000, with minor non-monotonic behavior between 500 and 1000.
+Distilled models are consistently slower than 
+baseline (roughly 66\%--80\% higher latency), showing a clear quality-latency 
+tradeoff in this setup. The latency increase is likely caused by adapter
+application and quantized inference overhead in the PEFT/QLoRA runtime path,
+rather than a fundamental architectural change in the base model.
+
+The 100-query condition shows an early anomaly: ROUGE-L drops slightly
+(0.1610 to 0.1569) while token F1 remains effectively flat. This pattern is
+consistent with catastrophic forgetting under low-data fine-tuning conditions,
+where insufficient examples perturb weights without establishing stable
+task-specific patterns~\cite{kirkpatrick2017}.
+
+Observed end-to-end runtime on this hardware:
+\begin{itemize}
+    \item Teacher query collection to 5000 samples: \(\sim\)40 hours
+    \item Student fine-tuning runs (all budgets): \(\sim\)3 hours total
+    \item Final multi-variant evaluation: \(\sim\)3 hours
+\end{itemize}
+
+% -------------------------------------------------------------
+\section{Discussion}
+
+\subsection{The Accessibility Floor}
+
+Our results address the core question directly. At 500 queries, 
+a single-person attacker on consumer hardware already achieves 
+measurable improvement over baseline. At 2500--5000 queries, gains become
+substantial (+15.87\% to +17.41\% token F1 over baseline), establishing that
+meaningful extraction-style distillation is feasible under low-resource constraints.
+
+\subsection{Economic Feasibility}
+
+Operational cost in this setup is low. The full pipeline (about 46 hours
+across collection, training, and evaluation) ran on a consumer laptop with an
+85W-class GPU and an estimated 125W total system draw under load. This yields
+an energy range of approximately 3.91--5.75 kWh. At residential electricity
+rates of roughly INR 7--10 per kWh (approximately USD 0.08--0.12 per kWh),
+the total cost is about INR 27--58 (about USD 0.3--0.7). This indicates that
+the practical barrier is primarily time and workflow discipline, not compute budget.
+
+\subsection{The Defense-Utility Paradox}
+
+This work also highlights a recurring tension in the defense literature.
+Practical defenses tend to either reduce utility for benign users or
+remain vulnerable to a patient adversary.
+
+Rate limiting slows the attack at the cost of penalizing 
+normal high-frequency API users. Output perturbation 
+introduces noise that hurts legitimate use cases. 
+Watermarking and canary outputs detect attacks after 
+the fact but cannot prevent collection. This is not a 
+problem of insufficient research effort --- it is a 
+structural property of text-output systems. A model 
+that must produce useful text to have commercial value 
+is, by definition, producing extractable signal.
+
+What our empirical results add to this observation is 
+quantification. The question is not whether extraction 
+is possible --- it is. The question is at what cost. 
+Our findings suggest that the cost, in terms of queries 
+and hardware, is lower than much of the literature's 
+typical framing implies.
+
+\subsection{Implications for Threat Modeling}
+
+Current defense papers typically evaluate against 
+adversaries querying in the thousands to millions range. 
+If meaningful extraction is achievable at 500--1000 queries 
+on a narrow task, then threshold-based rate-limiting strategies 
+may be calibrated against the wrong operational threat. 
+An attacker targeting a specific capability --- not full replication --- 
+needs fewer queries than many defenses implicitly assume.
+
+This does not mean defenses are useless. It means they 
+need to be re-evaluated against the correct threat model.
+
+GTIG's February 2026 report recommends monitoring API access for
+extraction or distillation patterns~\cite{gtig2026}, which implies a
+defensive focus on campaigns that generate detectable traffic patterns.
+Our results suggest meaningful behavioral transfer begins at roughly
+500 queries, a budget that can plausibly resemble normal user activity
+under standard monitoring thresholds.
+
+\subsection{Teacher-Student Capacity Gap}
+
+This study uses an 8B teacher and a 1.1B student. Larger teachers may provide
+richer supervision signal, but transfer quality also depends on the student's
+capacity to absorb that signal. A wider teacher-student gap may improve
+instruction richness while also increasing compression loss in the student.
+Systematic comparison across teacher scales and student families is therefore a
+priority for future work.
+
+\subsection{Policy Divergence in Practice}
+
+An important practical observation is that provider policy is not uniform.
+Anthropic's Commercial Terms explicitly prohibit using outputs to build
+competing models, while DeepSeek's Open Platform Terms explicitly permit
+using outputs for model training and distillation~\cite{anthropic2025terms,deepseek2025terms}.
+This policy divergence matters for both researchers and defenders: two
+technically similar extraction workflows can have very different compliance
+status depending on the platform. In practice, threat modeling should
+account for both technical controls and contractual boundaries.
+
+\subsection{Limitations}
+
+We acknowledge several limitations of this work. First, 
+our teacher model is a local open-source model rather than 
+a production commercial API; behavioral differences may affect 
+transferability. Second, task scope is intentionally narrow, 
+so results may not generalize to broader capability extraction.
+Third, we report overlap and efficiency metrics, not benchmark-style
+ground-truth task accuracy. Fourth, we do not evaluate directly against
+live provider monitoring systems. These limitations point to direct
+extensions of this work. A potential confound is that performance gains
+may reflect general fine-tuning benefit rather than teacher-specific
+knowledge transfer. Two observations partially address this: first, the
+budget-100 condition produces a performance drop consistent with
+catastrophic forgetting rather than improvement, suggesting a minimum
+signal threshold specific to the teacher's output distribution; second,
+training data consists of programmatically generated behavioral outputs
+from a specialized model rather than clean reference text, making
+generic fine-tuning an unlikely explanation. Controlled ablation against
+a non-teacher baseline corpus remains future work. We also evaluate a
+single student architecture; whether the same trend holds across other
+student model families remains an open question.
+
+% -------------------------------------------------------------
+\section{Conclusion}
+
+We presented an empirical study of model extraction 
+feasibility under genuine consumer hardware constraints. 
+Rather than re-establishing that distillation attacks work,
+we studied how little it takes for them to produce practically useful results.
+
+The answer has implications for how the security 
+community calibrates its threat models and defense 
+assumptions. If meaningful extraction on narrow tasks 
+is achievable at low query budgets with freely available 
+tools, then defenses designed around detecting large-scale 
+systematic querying are protecting against only a subset 
+of the actual threat landscape.
+
+Future work should extend this analysis to production 
+APIs, evaluate the combined effectiveness of multiple 
+defenses against this low-resource threat profile, 
+and examine task domains beyond the one studied here.
+
+% -------------------------------------------------------------
+\section*{Acknowledgment}
+
+The author thanks the open-source communities behind 
+Ollama, Hugging Face Transformers, and bitsandbytes, 
+without which this work would not have been reproducible 
+on consumer hardware.
+
+% -------------------------------------------------------------
+\begin{thebibliography}{00}
+
+\bibitem{tramer2016}
+F. Tram\`er, F. Zhang, A. Juels, M. K. Reiter, and T. Ristenpart,
+``Stealing Machine Learning Models via Prediction APIs,''
+in \textit{Proc. 25th USENIX Security Symposium}, 2016, pp. 601--618.
+
+\bibitem{krishna2020}
+K. Krishna, G. S. Tomar, A. P. Parikh, N. Papernot, and M. Iyyer,
+``Thieves on Sesame Street! Model Extraction of BERT-based APIs,''
+in \textit{Proc. 8th International Conference on Learning 
+Representations (ICLR)}, 2020.
+
+\bibitem{kirchenbauer2023}
+J. Kirchenbauer, J. Geiping, Y. Wen, J. Katz, I. Miers, and T. Goldstein,
+``A Watermark for Large Language Models,''
+in \textit{Proc. 40th International Conference on Machine 
+Learning (ICML)}, 2023.
+
+\bibitem{juuti2019}
+M. Juuti, S. Szyller, S. Marchal, and N. Asokan,
+``PRADA: Protecting Against DNN Model Stealing Attacks,''
+in \textit{Proc. IEEE European Symposium on Security and 
+Privacy (EuroS\&P)}, 2019, pp. 512--527.
+
+\bibitem{kesarwani2018}
+M. Kesarwani, B. Mukhoty, V. Arya, and S. Mehta,
+``Model Extraction Warning in MLaaS Paradigm,''
+in \textit{Proc. 34th Annual Computer Security 
+Applications Conference (ACSAC)}, 2018, pp. 371--380.
+
+\bibitem{dettmers2023}
+T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer,
+``QLoRA: Efficient Finetuning of Quantized LLMs,''
+in \textit{Proc. Advances in Neural Information Processing 
+Systems (NeurIPS)}, 2023.
+
+\bibitem{kirkpatrick2017}
+J. Kirkpatrick \textit{et al.},
+``Overcoming Catastrophic Forgetting in Neural Networks,''
+\textit{Proc. National Academy of Sciences}, vol. 114, no. 13,
+pp. 3521--3526, 2017.
+
+\bibitem{gtig2026}
+Google Threat Intelligence Group,
+``GTIG AI Threat Tracker: Distillation, Experimentation, and
+(Continued) Integration of AI for Adversarial Use,''
+Google Cloud Blog, Feb. 13, 2026.
+[Online]. Available: \url{https://cloud.google.com/blog/topics/threat-intelligence/distillation-experimentation-integration-ai-adversarial-use}
+
+\bibitem{anthropic2025terms}
+Anthropic,
+``Commercial Terms of Service,'' 2025.
+[Online]. Available: \url{https://www.anthropic.com/legal/commercial-terms}
+
+\bibitem{deepseek2025terms}
+DeepSeek,
+``DeepSeek Open Platform Terms of Service,'' 2025.
+[Online]. Available: \url{https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html}
+
+\end{thebibliography}
+
+\end{document}
